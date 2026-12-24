@@ -1,0 +1,567 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Mapa de Calor - Google Rutas</title>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" />
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font-family: system-ui, -apple-system, sans-serif;
+      background: #111; color: #fff; overflow: hidden;
+      -webkit-tap-highlight-color: transparent;
+    }
+    #map { height: 100vh; height: 100dvh; width: 100vw; background: #111; }
+
+    #panel {
+      position: fixed;
+      top: max(12px, env(safe-area-inset-top));
+      left: 55px;
+      z-index: 1000;
+      background: rgba(18, 18, 18, 0.92);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      padding: 12px 16px;
+      border-radius: 12px;
+      box-shadow: 0 4px 20px rgba(0,0,0,0.6);
+      border: 1px solid rgba(255,255,255,0.1);
+      display: flex; flex-direction: column; gap: 10px;
+      max-width: 780px;
+    }
+    .fila { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    .control { display: flex; align-items: center; gap: 6px; font-size: 13px; color: #ddd; }
+
+    input[type="text"], input[type="number"], select, button {
+      padding: 5px 8px; border-radius: 6px; border: 1px solid #444;
+      background: #222; color: #fff; font-size: 13px;
+    }
+    input[type="number"] { width: 48px; text-align: center; padding: 4px; }
+    input[type="file"] { font-size: 12px; max-width: 210px; color: #ccc; }
+    input[type="range"] { width: 75px; accent-color: #f97316; cursor: pointer; }
+
+    button { cursor: pointer; background: #2c2c2c; transition: background 0.15s; }
+    button:hover { background: #3f3f3f; }
+    #btnStats { background: #c2410c; border-color: #ea580c; font-weight: 500; }
+    #btnStats:hover { background: #ea580c; }
+    #estado { font-size: 12px; color: #4ade80; font-weight: 500; }
+
+    #btnMostrar {
+      display: none; position: fixed;
+      top: max(12px, env(safe-area-inset-top));
+      left: 12px; z-index: 1000;
+      background: rgba(18, 18, 18, 0.88); color: #fff; border: 1px solid #444;
+      padding: 8px 12px; border-radius: 8px; font-size: 13px; cursor: pointer;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.5);
+    }
+
+    #statsPanel {
+      display: none; position: fixed; top: 118px; left: 55px; z-index: 1000;
+      background: rgba(18, 18, 18, 0.95);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      padding: 16px; border-radius: 12px; width: 350px;
+      max-height: 70dvh; overflow-y: auto;
+      box-shadow: 0 8px 25px rgba(0,0,0,0.7);
+      border: 1px solid rgba(255,255,255,0.12);
+    }
+    .stats-header {
+      display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;
+    }
+    .stats-header h3 { margin: 0; font-size: 15px; color: #f97316; }
+    .stats-actions { display: flex; gap: 6px; align-items: center; }
+    .btn-mini { padding: 4px 9px; font-size: 12px; border-radius: 6px; }
+    .btn-activo { background: #ea580c !important; border-color: #f97316 !important; }
+    .filtro-barra {
+      display: flex; justify-content: space-between; align-items: center;
+      background: rgba(255,255,255,0.05); padding: 8px 10px; border-radius: 8px;
+      margin-bottom: 10px; font-size: 12px; color: #ccc;
+    }
+    .resumen-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 14px; }
+    .card { background: rgba(255,255,255,0.06); padding: 8px; border-radius: 8px; text-align: center; }
+    .card .val { font-size: 15px; font-weight: 700; color: #fff; }
+    .card .lbl { font-size: 11px; color: #aaa; margin-top: 2px; }
+    .stat-row {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 9px 0; border-bottom: 1px solid rgba(255,255,255,0.08); font-size: 13px;
+    }
+    .stat-row:last-child { border-bottom: none; }
+    .stat-row.desactivado { opacity: 0.4; }
+    .stat-izq { display: flex; align-items: center; gap: 8px; }
+    .stat-check { accent-color: #f97316; width: 18px; height: 18px; cursor: pointer; }
+    .stat-nombre { font-weight: 500; }
+    .stat-datos { text-align: right; color: #ddd; font-size: 12px; }
+    .stat-datos strong { color: #fff; font-size: 13px; }
+    .oculto { display: none !important; }
+
+    /* Optimizaciones para Android y iPhone */
+    @media (max-width: 768px) {
+      #panel {
+        left: 10px; right: 10px;
+        top: max(10px, env(safe-area-inset-top));
+        max-width: none;
+        padding: 10px 12px;
+        gap: 8px;
+        max-height: 44dvh;
+        overflow-y: auto;
+      }
+      .fila { gap: 8px; }
+      input[type="text"], input[type="number"], select {
+        font-size: 16px; /* Evita zoom automático en Safari iOS */
+        padding: 5px 6px;
+      }
+      input[type="number"] { width: 54px; }
+      input[type="file"] { max-width: 100%; width: 100%; font-size: 13px; }
+      input[type="range"] { width: 85px; height: 22px; }
+      button { padding: 7px 10px; font-size: 13px; }
+
+      #statsPanel {
+        left: 10px; right: 10px; width: auto;
+        top: auto;
+        bottom: max(12px, env(safe-area-inset-bottom));
+        max-height: 55dvh;
+      }
+
+      /* Mover controles de Leaflet abajo para que no choquen con el panel superior */
+      .leaflet-top.leaflet-left {
+        top: auto;
+        bottom: max(16px, env(safe-area-inset-bottom));
+        left: 10px;
+      }
+      .leaflet-top.leaflet-right {
+        top: auto;
+        bottom: max(16px, env(safe-area-inset-bottom));
+        right: 10px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div id="panel">
+    <div class="fila">
+      <input type="file" id="fileInput" />
+      <label class="control">Año:
+        <input type="text" id="anioInput" inputmode="numeric" placeholder="Todos" value="" style="width: 62px;" />
+      </label>
+      <label class="control">Mes:
+        <select id="mesInput">
+          <option value="">Todos</option>
+          <option value="01">Enero</option>
+          <option value="02">Febrero</option>
+          <option value="03">Marzo</option>
+          <option value="04">Abril</option>
+          <option value="05">Mayo</option>
+          <option value="06">Junio</option>
+          <option value="07">Julio</option>
+          <option value="08">Agosto</option>
+          <option value="09">Septiembre</option>
+          <option value="10">Octubre</option>
+          <option value="11">Noviembre</option>
+          <option value="12">Diciembre</option>
+        </select>
+      </label>
+      <button id="btnStats">📊 Estadísticas</button>
+      <button id="btnOcultar" title="También puedes usar la tecla H en PC">Ocultar</button>
+    </div>
+
+    <div class="fila">
+      <label class="control">Radio:
+        <input type="range" id="radioInput" min="1" max="50" value="14" />
+        <input type="number" id="radioNum" inputmode="numeric" min="1" max="100" value="14" />
+      </label>
+      <label class="control">Intensidad:
+        <input type="range" id="intensidadInput" min="1" max="10" value="7" />
+        <input type="number" id="intensidadNum" inputmode="numeric" min="1" max="10" value="7" />
+      </label>
+      <label class="control">Opacidad:
+        <input type="range" id="opacidadInput" min="0" max="100" value="85" />
+        <input type="number" id="opacidadNum" inputmode="numeric" min="0" max="100" value="85" />%
+      </label>
+      <span id="estado">Sube tu JSON de Google Rutas</span>
+    </div>
+  </div>
+
+  <div id="statsPanel">
+    <div class="stats-header">
+      <h3 id="statsTitulo">Estadísticas</h3>
+      <div class="stats-actions">
+        <button id="btnEditarStats" class="btn-mini">⚙️ Filtrar</button>
+        <button id="btnCerrarStats" class="btn-mini">✕</button>
+      </div>
+    </div>
+    <div id="statsContenido">Sube tu archivo JSON para ver tus estadísticas.</div>
+  </div>
+
+  <button id="btnMostrar">Mostrar panel</button>
+  <div id="map"></div>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet.heat/0.2.0/leaflet-heat.js"></script>
+  <script>
+    const estado = document.getElementById('estado');
+    const panel = document.getElementById('panel');
+    const statsPanel = document.getElementById('statsPanel');
+    const btnMostrar = document.getElementById('btnMostrar');
+    const btnEditarStats = document.getElementById('btnEditarStats');
+
+    const radioInput = document.getElementById('radioInput');
+    const radioNum = document.getElementById('radioNum');
+    const intensidadInput = document.getElementById('intensidadInput');
+    const intensidadNum = document.getElementById('intensidadNum');
+    const opacidadInput = document.getElementById('opacidadInput');
+    const opacidadNum = document.getElementById('opacidadNum');
+
+    let map = null;
+    let heatLayer = null;
+    let rawData = null;
+    let puntosFiltrados = [];
+    let ultimasStats = {};
+    let ultimasVisitas = 0;
+    let ultimaEtiqueta = 'Todos';
+    let modoEdicionStats = false;
+
+    let transportesOcultos = new Set(JSON.parse(localStorage.getItem('transportesOcultos') || '[]'));
+
+    function guardarOcultos() {
+      localStorage.setItem('transportesOcultos', JSON.stringify([...transportesOcultos]));
+    }
+
+    const NOMBRES_TRANSPORTE = {
+      IN_PASSENGER_VEHICLE: '🚗 Auto / Taxi',
+      WALKING: '🚶 Caminando',
+      IN_BUS: '🚌 Bus',
+      IN_SUBWAY: '🚇 Metro',
+      IN_TRAIN: '🚆 Tren',
+      IN_TRAM: '🚊 Tranvía',
+      CYCLING: '🚴 Bicicleta',
+      MOTORCYCLING: '🏍️ Moto',
+      FLYING: '✈️ Avión',
+      RUNNING: '🏃 Corriendo',
+      IN_FERRY: '⛴️ Ferry / Barco',
+      IN_VEHICLE: '🚘 Vehículo',
+      UNKNOWN_ACTIVITY_TYPE: '❓ Otro / Sin detectar'
+    };
+
+    if (typeof L === 'undefined') {
+      estado.style.color = '#f87171';
+      estado.textContent = 'Error: No cargó Leaflet.';
+    } else {
+      const oscuro = L.layerGroup([
+        L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
+          attribution: '&copy; Esri', maxZoom: 16
+        }),
+        L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}', {
+          maxZoom: 16
+        })
+      ]);
+      const calles = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
+        attribution: '&copy; Esri', maxZoom: 19
+      });
+      const satelite = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+        attribution: '&copy; Esri', maxZoom: 19
+      });
+
+      map = L.map('map', { center: [-12.0464, -77.0428], zoom: 12, layers: [oscuro] });
+      L.control.layers({ 'Oscuro': oscuro, 'Calles': calles, 'Satélite': satelite }).addTo(map);
+    }
+
+    function parseCoords(str) {
+      if (typeof str !== 'string') return null;
+      const m = str.match(/-?\d+\.\d+/g);
+      if (m && m.length >= 2) return [parseFloat(m[0]), parseFloat(m[1])];
+      return null;
+    }
+
+    function coincideFecha(fecha, anio, mes) {
+      if (!fecha) return !anio && !mes;
+      if (anio && !fecha.startsWith(anio)) return false;
+      if (mes && fecha.slice(5, 7) !== mes) return false;
+      return true;
+    }
+
+    function formatearHoras(horas) {
+      if (horas < 1) return `${Math.round(horas * 60)} min`;
+      const h = Math.floor(horas);
+      const m = Math.round((horas - h) * 60);
+      return `${h}h ${m}m`;
+    }
+
+    function clamp(val, min, max) {
+      return Math.min(max, Math.max(min, val));
+    }
+
+    function obtenerOpcionesCalor() {
+      const radius = clamp(parseInt(radioNum.value, 10) || 14, 1, 100);
+      const intensidad = clamp(parseInt(intensidadNum.value, 10) || 7, 1, 10);
+      const blur = Math.max(4, Math.round(radius * 1.25));
+      const max = (11 - intensidad) * 0.25;
+      return { radius, blur, max, maxZoom: 16 };
+    }
+
+    function aplicarOpacidad() {
+      const val = clamp(parseInt(opacidadNum.value, 10) || 0, 0, 100);
+      if (heatLayer && heatLayer._canvas) {
+        heatLayer._canvas.style.opacity = val / 100;
+      }
+    }
+
+    function actualizarCalorEnVivo() {
+      if (heatLayer) {
+        heatLayer.setOptions(obtenerOpcionesCalor());
+        aplicarOpacidad();
+      }
+    }
+
+    function dibujarCalor(ajustarVista = false) {
+      if (!map) return;
+      if (heatLayer) map.removeLayer(heatLayer);
+      if (puntosFiltrados.length > 0) {
+        heatLayer = L.heatLayer(puntosFiltrados, obtenerOpcionesCalor()).addTo(map);
+        aplicarOpacidad();
+        if (ajustarVista) map.fitBounds(puntosFiltrados.slice(0, 5000));
+      }
+    }
+
+    function renderizarEstadisticas() {
+      document.getElementById('statsTitulo').textContent = `Estadísticas (${ultimaEtiqueta})`;
+      const todas = Object.entries(ultimasStats).sort((a, b) => b[1].km - a[1].km);
+
+      if (todas.length === 0 && ultimasVisitas === 0) {
+        document.getElementById('statsContenido').innerHTML = '<p style="color:#aaa;font-size:13px;">No hay viajes registrados en este periodo.</p>';
+        return;
+      }
+
+      const visibles = todas.filter(([tipo]) => !transportesOcultos.has(tipo));
+      const totalKm = visibles.reduce((acc, [, v]) => acc + v.km, 0);
+      const totalHoras = visibles.reduce((acc, [, v]) => acc + v.horas, 0);
+
+      let html = '';
+
+      if (modoEdicionStats) {
+        html += `
+          <div class="filtro-barra">
+            <span>Marca los que quieres ver:</span>
+            <div style="display:flex; gap:5px;">
+              <button class="btn-mini" id="btnTodosTrans">Todos</button>
+              <button class="btn-mini" id="btnNingunoTrans">Ninguno</button>
+            </div>
+          </div>
+        `;
+      }
+
+      html += `
+        <div class="resumen-grid">
+          <div class="card"><div class="val">${totalKm.toFixed(0)} km</div><div class="lbl">Distancia</div></div>
+          <div class="card"><div class="val">${totalHoras.toFixed(1)} h</div><div class="lbl">En viaje</div></div>
+          <div class="card"><div class="val">${ultimasVisitas}</div><div class="lbl">Visitas</div></div>
+        </div>
+      `;
+
+      const listaMostrar = modoEdicionStats ? todas : visibles;
+
+      if (listaMostrar.length === 0) {
+        html += '<p style="color:#aaa;font-size:12px;text-align:center;">Todos los transportes están ocultos. Pulsa "⚙️ Filtrar" para mostrarlos.</p>';
+      } else {
+        for (const [tipo, datos] of listaMostrar) {
+          const nombre = NOMBRES_TRANSPORTE[tipo] || tipo;
+          const estaVisible = !transportesOcultos.has(tipo);
+          const checkHtml = modoEdicionStats
+            ? `<input type="checkbox" class="stat-check" data-tipo="${tipo}" ${estaVisible ? 'checked' : ''} />`
+            : '';
+
+          html += `
+            <div class="stat-row ${!estaVisible ? 'desactivado' : ''}">
+              <label class="stat-izq" style="${modoEdicionStats ? 'cursor:pointer;' : ''}">
+                ${checkHtml}
+                <span class="stat-nombre">${nombre}</span>
+              </label>
+              <div class="stat-datos">
+                <strong>${datos.km.toFixed(1)} km</strong> · ${formatearHoras(datos.horas)}<br/>
+                <span style="color:#888">${datos.viajes} viajes</span>
+              </div>
+            </div>
+          `;
+        }
+      }
+
+      document.getElementById('statsContenido').innerHTML = html;
+
+      if (modoEdicionStats) {
+        document.querySelectorAll('.stat-check').forEach(cb => {
+          cb.addEventListener('change', (e) => {
+            const t = e.target.dataset.tipo;
+            if (e.target.checked) transportesOcultos.delete(t);
+            else transportesOcultos.add(t);
+            guardarOcultos();
+            renderizarEstadisticas();
+          });
+        });
+
+        document.getElementById('btnTodosTrans')?.addEventListener('click', () => {
+          transportesOcultos.clear();
+          guardarOcultos();
+          renderizarEstadisticas();
+        });
+
+        document.getElementById('btnNingunoTrans')?.addEventListener('click', () => {
+          todas.forEach(([t]) => transportesOcultos.add(t));
+          guardarOcultos();
+          renderizarEstadisticas();
+        });
+      }
+    }
+
+    function filtrarYRenderizar(ajustarVista = true) {
+      if (!rawData || !map) return;
+      const anio = document.getElementById('anioInput').value.trim();
+      const mes = document.getElementById('mesInput').value;
+      const puntos = [];
+      const stats = {};
+      let totalVisitas = 0;
+
+      const segments = Array.isArray(rawData) ? rawData : (rawData.semanticSegments || []);
+      for (const seg of segments) {
+        const fecha = seg.startTime || seg.endTime || '';
+        if (!coincideFecha(fecha, anio, mes)) continue;
+
+        if (seg.timelinePath) {
+          for (const p of seg.timelinePath) {
+            const c = parseCoords(p.point);
+            if (c) puntos.push(c);
+          }
+        }
+
+        if (seg.visit) {
+          totalVisitas++;
+          const vLoc = seg.visit.topCandidate?.placeLocation;
+          const cVisit = parseCoords(typeof vLoc === 'string' ? vLoc : vLoc?.latLng);
+          if (cVisit) puntos.push(cVisit);
+        }
+
+        if (seg.activity) {
+          for (const k of ['start', 'end']) {
+            const aLoc = seg.activity[k];
+            const cAct = parseCoords(typeof aLoc === 'string' ? aLoc : aLoc?.latLng);
+            if (cAct) puntos.push(cAct);
+          }
+
+          const tipo = seg.activity.topCandidate?.type || 'UNKNOWN_ACTIVITY_TYPE';
+          const metros = Number(seg.activity.distanceMeters) || 0;
+          let horas = 0;
+          if (seg.startTime && seg.endTime) {
+            const diffMs = new Date(seg.endTime) - new Date(seg.startTime);
+            if (diffMs > 0) horas = diffMs / 3600000;
+          }
+
+          if (!stats[tipo]) stats[tipo] = { km: 0, horas: 0, viajes: 0 };
+          stats[tipo].km += metros / 1000;
+          stats[tipo].horas += horas;
+          stats[tipo].viajes += 1;
+        }
+      }
+
+      for (const sig of (rawData.rawSignals || [])) {
+        const pos = sig.position;
+        if (!pos) continue;
+        const fecha = pos.timestamp || '';
+        if (!coincideFecha(fecha, anio, mes)) continue;
+        const c = parseCoords(pos.LatLng || pos.point);
+        if (c) puntos.push(c);
+      }
+
+      puntosFiltrados = puntos;
+      ultimasStats = stats;
+      ultimasVisitas = totalVisitas;
+      ultimaEtiqueta = [anio || 'Todos', mes].filter(Boolean).join('-');
+
+      estado.style.color = '#4ade80';
+      estado.textContent = `Puntos (${ultimaEtiqueta}): ${puntos.length}`;
+      dibujarCalor(ajustarVista);
+      renderizarEstadisticas();
+    }
+
+    document.getElementById('fileInput').addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      estado.style.color = '#fbbf24';
+      estado.textContent = 'Leyendo archivo...';
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        try {
+          rawData = JSON.parse(ev.target.result);
+          filtrarYRenderizar(true);
+        } catch (err) {
+          estado.style.color = '#f87171';
+          estado.textContent = 'Error: selecciona un archivo .json válido.';
+        }
+      };
+      reader.readAsText(file);
+    });
+
+    document.getElementById('anioInput').addEventListener('change', () => filtrarYRenderizar(true));
+    document.getElementById('mesInput').addEventListener('change', () => filtrarYRenderizar(false));
+
+    function vincularControl(slider, numInput, min, max, onUpdate) {
+      slider.addEventListener('input', () => {
+        numInput.value = slider.value;
+        onUpdate();
+      });
+      numInput.addEventListener('input', () => {
+        const val = parseInt(numInput.value, 10);
+        if (!isNaN(val)) {
+          slider.value = clamp(val, parseInt(slider.min, 10), parseInt(slider.max, 10));
+          onUpdate();
+        }
+      });
+      numInput.addEventListener('change', () => {
+        const val = clamp(parseInt(numInput.value, 10) || min, min, max);
+        numInput.value = val;
+        slider.value = clamp(val, parseInt(slider.min, 10), parseInt(slider.max, 10));
+        onUpdate();
+      });
+    }
+
+    vincularControl(radioInput, radioNum, 1, 100, actualizarCalorEnVivo);
+    vincularControl(intensidadInput, intensidadNum, 1, 10, actualizarCalorEnVivo);
+    vincularControl(opacidadInput, opacidadNum, 0, 100, aplicarOpacidad);
+
+    document.getElementById('btnStats').addEventListener('click', () => {
+      statsPanel.style.display = statsPanel.style.display === 'block' ? 'none' : 'block';
+    });
+    document.getElementById('btnCerrarStats').addEventListener('click', () => {
+      statsPanel.style.display = 'none';
+    });
+    btnEditarStats.addEventListener('click', () => {
+      modoEdicionStats = !modoEdicionStats;
+      btnEditarStats.textContent = modoEdicionStats ? '✓ Listo' : '⚙️ Filtrar';
+      btnEditarStats.classList.toggle('btn-activo', modoEdicionStats);
+      renderizarEstadisticas();
+    });
+
+    function toggleInterfaz(ocultar) {
+      panel.classList.toggle('oculto', ocultar);
+      if (ocultar) statsPanel.style.display = 'none';
+      btnMostrar.style.display = ocultar ? 'block' : 'none';
+      document.querySelectorAll('.leaflet-control-container').forEach(el => {
+        el.classList.toggle('oculto', ocultar);
+      });
+    }
+
+    document.getElementById('btnOcultar').addEventListener('click', () => toggleInterfaz(true));
+    btnMostrar.addEventListener('click', () => toggleInterfaz(false));
+
+    document.addEventListener('keydown', (e) => {
+      if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+      if (e.key.toLowerCase() === 'h') {
+        const estaOculto = panel.classList.contains('oculto');
+        panel.classList.toggle('oculto', !estaOculto);
+        if (!estaOculto) statsPanel.style.display = 'none';
+        btnMostrar.style.display = 'none';
+        document.querySelectorAll('.leaflet-control-container').forEach(el => {
+          el.classList.toggle('oculto', !estaOculto);
+        });
+      }
+    });
+  </script>
+</body>
+</html>
